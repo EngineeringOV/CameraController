@@ -23,7 +23,12 @@ public class MasterController {
     public DiscordController discordController;
     public CameraMenu cameraMenu;
     public MasterController() throws IOException, I2CFactory.UnsupportedBusNumberException {
-        batteryController = BatteryControllerInterface.getBMSType(this, batteryFrom);
+        try {
+            batteryController = BatteryControllerInterface.getBMSType(this, batteryFrom);
+        } catch (Exception e) {
+            log.error("Battery controller '{}' failed to initialise; continuing without battery monitoring.", batteryFrom, e);
+            batteryController = null;
+        }
         tempController = new TempController(this);
         displayController = new DisplayController(this);
         cameraController = new CameraController(this);

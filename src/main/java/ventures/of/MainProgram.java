@@ -61,18 +61,25 @@ public class MainProgram {
         while (true) {
             String currentLabel = infoText.get(infoLabelDisplayIndex).toLowerCase();
             //System.out.println("currentLabel = " + currentLabel);
-            // Update the info label based on the current label type
-            switch (currentLabel) {
-                case "BATTERY":
-                    masterController.cameraMenu.getInfoLabel().setText(
-                            masterController.batteryController.updateInfoText()
-                    );
-                    break;
-                case "TEMPERATURE":
-                    masterController.cameraMenu.getInfoLabel().setText(
-                            masterController.tempController.updateInfoText()
-                    );
-                    break;
+            // Update the info label based on the current label type.
+            // A hardware read failure here must never crash the whole controller.
+            try {
+                switch (currentLabel) {
+                    case "battery":
+                        if (masterController.batteryController != null) {
+                            masterController.cameraMenu.getInfoLabel().setText(
+                                    masterController.batteryController.updateInfoText()
+                            );
+                        }
+                        break;
+                    case "temperature":
+                        masterController.cameraMenu.getInfoLabel().setText(
+                                masterController.tempController.updateInfoText()
+                        );
+                        break;
+                }
+            } catch (IOException e) {
+                log.warn("Failed to update '{}' info text: {}", currentLabel, e.getMessage());
             }
 
             infoLabelDisplayIndex = (infoLabelDisplayIndex + 1) % infoText.size();

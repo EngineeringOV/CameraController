@@ -20,7 +20,6 @@ import java.util.Arrays;
 
 import static ventures.of.util.StringUtil.printVerbose;
 
-//todo Hi-prio super menuItems which contain others, so maybe one for settings etc but still allow free standing menuItems
 @Data
 @NoArgsConstructor
 public class CameraMenu {
@@ -31,43 +30,41 @@ public class CameraMenu {
     private boolean menuShown = true;
     private int currentItem = 0;
 
-    //todo sub "SYSTEM" menu
+    // Track if we're inside a SuperMenuItem
+    private boolean inSuperMenu = false;
+    private SuperMenuItem currentSuperMenu = null;
+    private int currentSubItem = 0;
+
+    // Menu items
     private DirectMenuItem rebootItem = new DirectMenuItem("Reboot", (e -> ProcessUtil.rebootAction()));
     private DirectMenuItem shutdownItem = new DirectMenuItem("Shutdown", (e -> ProcessUtil.shutdownAction()));
     private DirectMenuItem killCamItem = new DirectMenuItem("Kill cam", (e -> CameraController.killLibCamera()));
-   // private DirectMenuItem toggleWifi = new DirectMenuItem("Restart Wifi", (e -> ProcessUtil.restartWifi()));
-    //private MenuItem toggleBlueTooth = new MenuItem("Last image", (e -> showImageZoomAction(3,3, 1, 1, "latest.jpg")), (f -> ImageViewerView.destroyFrames()));
 
-    //todo sub "OTHER" menu
     private DirectMenuItem toggleMenuItem = new DirectMenuItem("Menu", (e -> toggleMenuAction()));
     private DirectMenuItem maximizeItem = new DirectMenuItem("Maximize", (e -> RobotUtil.maximizeWindow(0)));
-    //todo show only if latest.jpg exists
     private DirectMenuItem showLastImage = new DirectMenuItem("Last image", (e -> showImageZoomAction(3, 3, 1, 1, "latest.jpg")), (f -> ImageViewerView.destroyFrames()));
 
-    // private MenuItem backlightItem = new MenuItem("Backlight", null);
-    //todo sub "PHOTO"
     private DirectMenuItem shutterItem;
     private DirectMenuItem gainItem;
     private DirectMenuItem contrastItem;
     private DirectMenuItem timeBetweenItem;
     private DirectMenuItem restoreDefaultsItem;
-    //private MenuItem showLastImage = new MenuItem("Saturation", (e -> cameraController.killLibCamera()));
-    //private MenuItem showLastImage = new MenuItem("Sharpness", (e -> cameraController.killLibCamera()));
 
-    //Touch controls
+    // Touch controls
     private DirectMenuItem startVideo = new DirectMenuItem("Start video", (e -> masterController.cameraController.triggerVideo()));
     private DirectMenuItem startTimelapse = new DirectMenuItem("Start timelapse", (e -> masterController.cameraController.triggerTimelapse()));
     private DirectMenuItem startSnapshot = new DirectMenuItem("Start snapshot", (e -> masterController.cameraController.triggerTakeStill()));
 
-    // MENU free items
+    // Main menu items
     private MenuItemInterface[] settings;
     private Font labelFont;
     private SelectedLabel selectedLabel;
     private BatteryLabel infoLabel;
     private CameraMenuFrame window;
 
-    //wip super menu
-    private SuperMenuItem superMenuItem;
+    // Super menus
+    private SuperMenuItem photoSuperMenu;
+    private SuperMenuItem systemSuperMenu;
 
     public CameraMenu(MasterController masterController) {
         this.masterController = masterController;
@@ -77,33 +74,32 @@ public class CameraMenu {
         ValueWithIndex timeBetween = masterController.cameraController.getCs().getTlTimeBetween();
         ValueWithIndex contrast = masterController.cameraController.getCs().getContrast();
 
-        shutterItem = new MenuItemSetting("Shutter",shutterTime);
-
-        gainItem = new MenuItemSetting("Gain",  gain, "db");
-        contrastItem = new MenuItemSetting("Contrast",  contrast, "");
+        shutterItem = new MenuItemSetting("Shutter", shutterTime);
+        gainItem = new MenuItemSetting("Gain", gain, "db");
+        contrastItem = new MenuItemSetting("Contrast", contrast, "");
         timeBetweenItem = new MenuItemSetting("TL time", timeBetween);
         restoreDefaultsItem = new DirectMenuItem("Restore defaults", (e -> {
             Arrays.stream(masterController.cameraController.getCs().getSettings()).forEach(ValueWithIndex::restoreDefault);
             return null;
         }));
 
-        superMenuItem = new SuperMenuItem("PHOTO", shutterItem, gainItem, contrastItem, timeBetweenItem, restoreDefaultsItem);
+        // Create super menu items
+        photoSuperMenu = new SuperMenuItem("PHOTO >", shutterItem, gainItem, contrastItem, timeBetweenItem, restoreDefaultsItem);
+        systemSuperMenu = new SuperMenuItem("SYSTEM >", rebootItem, shutdownItem, killCamItem);
+
         if(touchEnabled) {
-            settings = new MenuItemInterface[]{toggleMenuItem, shutdownItem, rebootItem, maximizeItem, killCamItem,
-                    /*toggleWifi,*/ showLastImage, timeBetweenItem, shutterItem, gainItem,
-                    contrastItem, restoreDefaultsItem, startVideo, startTimelapse, startSnapshot, superMenuItem};
+            settings = new MenuItemInterface[]{toggleMenuItem, systemSuperMenu, maximizeItem,
+                    showLastImage, photoSuperMenu, startVideo, startTimelapse, startSnapshot};
+        } else {
+            settings = new MenuItemInterface[]{toggleMenuItem, systemSuperMenu, maximizeItem,
+                    showLastImage, photoSuperMenu};
         }
-        else {
-            settings = new MenuItemInterface[]{toggleMenuItem, shutdownItem, rebootItem, maximizeItem, killCamItem,
-                    /*toggleWifi,*/ showLastImage, timeBetweenItem, shutterItem, gainItem,
-                    contrastItem, restoreDefaultsItem, superMenuItem};
-        }
-        //todo graphic for super items
+
         labelFont = new Font(new JLabel().getFont().getName(), Font.BOLD, 20);
-        selectedLabel = new SelectedLabel(settings[currentItem].getName().apply(null), labelFont);
+        selectedLabel = new SelectedLabel(getCurrentDisplayName(), labelFont);
         infoLabel = new BatteryLabel(masterController.batteryController.buildInfoText(), labelFont);
         window = new CameraMenuFrame(selectedLabel, infoLabel);
-        selectedLabel.addMouseListener( new MouseAdapter() {
+        selectedLabel.addMouseListener(new MouseAdapter() {
             public void mouseClicked(MouseEvent e) {
                 menuTriggerCurrentAction();
             }
@@ -113,14 +109,12 @@ public class CameraMenu {
     private Void toggleMenuAction() {
         menuShown = !menuShown;
         window.setVisible(menuShown);
-
         return null;
     }
 
     public static Void updateSettingAction(ValueWithIndex setting) {
         CameraController.killLibCamera();
         setting.incrementIndexBy(1);
-
         return null;
     }
 
@@ -129,19 +123,33 @@ public class CameraMenu {
     }
 
     public static String buildSettingTextStaticSuffix(String settingName, ValueWithIndex setting, String notation) {
-        return settingName + " (" + setting.getActualValue() + notation+")";
+        return settingName + " (" + setting.getActualValue() + notation + ")";
     }
 
     public Void menuTriggerCurrentAction() {
         if (menuShown) {
-            FunctionUtil.applyIfExists(getCurrentMainItem().getActionClick(), null);
+            if (inSuperMenu) {
+                // We're inside a super menu, trigger the sub-item action
+                DirectMenuItem currentSubMenuItem = currentSuperMenu.getSettings()[currentSubItem];
+                FunctionUtil.applyIfExists(currentSubMenuItem.getActionClick(), null);
+            } else {
+                // We're in the main menu
+                MenuItemInterface currentMainItem = getCurrentMainItem();
+                if (currentMainItem instanceof SuperMenuItem) {
+                    // Enter the super menu
+                    enterSuperMenu((SuperMenuItem) currentMainItem);
+                } else if (currentMainItem instanceof DirectMenuItem) {
+                    // Trigger direct menu item action
+                    FunctionUtil.applyIfExists(((DirectMenuItem) currentMainItem).getActionClick(), null);
+                }
+            }
         } else {
             toggleMenuAction();
         }
-        selectedLabel.setText(getCurrentMainItem().getName().apply(null));
+
+        selectedLabel.setText(getCurrentDisplayName());
         window.pack();
         window.repaint();
-
         return null;
     }
 
@@ -149,15 +157,53 @@ public class CameraMenu {
         if (masterController.displayController.getClick().getState() != PinState.HIGH) {
             return null;
         }
+
         if (menuShown) {
-            FunctionUtil.applyIfExists(getCurrentMainItem().getChangeFromInMenu(), null);
-            currentItem = MathUtil.incrementByAndReturnAround(currentItem + indexChange, 0, settings.length - 1);
-            selectedLabel.setText(getCurrentMainItem().getName().apply(null));
+            if (inSuperMenu) {
+                // Navigate within the super menu
+                FunctionUtil.applyIfExists(currentSuperMenu.getSettings()[currentSubItem].getChangeFromInMenu(), null);
+                currentSubItem = MathUtil.incrementByAndReturnAround(currentSubItem + indexChange, 0, currentSuperMenu.getSettings().length - 1);
+            } else {
+                // Navigate in main menu
+                FunctionUtil.applyIfExists(getCurrentMainItem().getChangeFromInMenu(), null);
+                currentItem = MathUtil.incrementByAndReturnAround(currentItem + indexChange, 0, settings.length - 1);
+            }
+
+            selectedLabel.setText(getCurrentDisplayName());
             window.pack();
             window.repaint();
-            printVerbose("getCurrentMainItem().getName() = " + getCurrentMainItem().getName(), false);
+            printVerbose("Current item: " + getCurrentDisplayName(), false);
         }
         return null;
+    }
+
+    // Add a way to exit from super menu (e.g., long press on left button or dedicated back action)
+    public Void exitSuperMenu() {
+        if (inSuperMenu) {
+            inSuperMenu = false;
+            currentSuperMenu = null;
+            currentSubItem = 0;
+            selectedLabel.setText(getCurrentDisplayName());
+            window.pack();
+            window.repaint();
+        }
+        return null;
+    }
+
+    private void enterSuperMenu(SuperMenuItem superMenu) {
+        inSuperMenu = true;
+        currentSuperMenu = superMenu;
+        currentSubItem = 0;
+    }
+
+    private String getCurrentDisplayName() {
+        if (inSuperMenu) {
+            // Show super menu name and current sub-item
+            DirectMenuItem subItem = currentSuperMenu.getSettings()[currentSubItem];
+            return currentSuperMenu.getName().apply(null).replace(" >", "") + " / " + subItem.getName().apply(null);
+        } else {
+            return getCurrentMainItem().getName().apply(null);
+        }
     }
 
     public MenuItemInterface getCurrentMainItem() {

@@ -5,14 +5,21 @@ import com.pi4j.io.i2c.I2CDevice;
 import com.pi4j.io.i2c.I2CFactory;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import ventures.of.controller.MasterController;
 import ventures.of.hardware.InfoText;
 
 import java.io.IOException;
 
 @Data
+@Slf4j
 @NoArgsConstructor
 public class BatteryControllerInterface implements InfoText {
+
+    /** Number of times an I2C read is attempted before giving up. */
+    private static final int I2C_READ_RETRIES = 3;
+    /** Delay between I2C read retries, in milliseconds. */
+    private static final long I2C_RETRY_DELAY_MS = 50;
     double lastBattery = 0;
     double lastAmpOut = 0;
     double lastWattOut = 0;
@@ -54,18 +61,34 @@ public class BatteryControllerInterface implements InfoText {
     }
 
     int getValue(I2CDevice device, int register) throws IOException {
-        int result = 0;
         byte[] buffer = new byte[2];
-        device.read(register, buffer, 0, 2);
-
-        for (byte b : buffer) {
-            result = (result << 8) | (b & 0xFF);
+        IOException lastError = null;
+        for (int attempt = 1; attempt <= I2C_READ_RETRIES; attempt++) {
+            try {
+                device.read(register, buffer, 0, 2);
+                int result = 0;
+                for (byte b : buffer) {
+                    result = (result << 8) | (b & 0xFF);
+                }
+                if (result > 32767) {
+                    result -= 65535;
+                }
+                return result;
+            } catch (IOException e) {
+                lastError = e;
+                log.warn("I2C read failed (register 0x{}, attempt {}/{}): {}",
+                        Integer.toHexString(register), attempt, I2C_READ_RETRIES, e.getMessage());
+                if (attempt < I2C_READ_RETRIES) {
+                    try {
+                        Thread.sleep(I2C_RETRY_DELAY_MS);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        throw new IOException("Interrupted during I2C read retry", ie);
+                    }
+                }
+            }
         }
-        if (result > 32767) {
-            result -= 65535;
-        }
-
-        return result;
+        throw lastError;
     }
 
     public String buildInfoText() {

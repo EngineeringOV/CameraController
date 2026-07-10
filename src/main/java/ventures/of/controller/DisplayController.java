@@ -14,63 +14,62 @@ public class DisplayController {
     private int backlight = 80;
     private int backlightChange = 80;
     private boolean buttonVerbose = EnvironmentVariableUtil.getPropertyBool("camera.settings.log.verbose.buttons");
-    private final String  buttonsFrom = EnvironmentVariableUtil.getPropertyString("camera.hardware.buttons.from");
+    private final String buttonsFrom = EnvironmentVariableUtil.getPropertyString("camera.hardware.buttons.from");
 
     private GpioController gpio;
     private GpioPinDigitalInput click, button1, button2, button3, up, down, left, right;
     private MasterController masterController;
 
-
     public DisplayController(MasterController masterController) {
         this.masterController = masterController;
-        //todo hi-prio put this somewhere nicer
+
         if ("WAVESHARE_1.3INCH_LCD".equalsIgnoreCase(buttonsFrom)) {
+            gpio = GpioFactory.getInstance();
+            click = gpio.provisionDigitalInputPin(RaspiBcmPin.GPIO_23, PinPullResistance.PULL_UP);
+            button1 = gpio.provisionDigitalInputPin(RaspiBcmPin.GPIO_29, PinPullResistance.PULL_UP);
+            button2 = gpio.provisionDigitalInputPin(RaspiBcmPin.GPIO_28, PinPullResistance.PULL_UP);
+            button3 = gpio.provisionDigitalInputPin(RaspiBcmPin.GPIO_27, PinPullResistance.PULL_UP);
+            up = gpio.provisionDigitalInputPin(RaspiBcmPin.GPIO_22, PinPullResistance.PULL_UP);
+            down = gpio.provisionDigitalInputPin(RaspiBcmPin.GPIO_24, PinPullResistance.PULL_UP);
+            left = gpio.provisionDigitalInputPin(RaspiBcmPin.GPIO_21, PinPullResistance.PULL_UP);
+            right = gpio.provisionDigitalInputPin(RaspiBcmPin.GPIO_25, PinPullResistance.PULL_UP);
 
-        gpio = GpioFactory.getInstance();
-        click = gpio.provisionDigitalInputPin(RaspiBcmPin.GPIO_23, PinPullResistance.PULL_UP);
-        button1 = gpio.provisionDigitalInputPin(RaspiBcmPin.GPIO_29, PinPullResistance.PULL_UP);
-        button2 = gpio.provisionDigitalInputPin(RaspiBcmPin.GPIO_28, PinPullResistance.PULL_UP);
-        button3 = gpio.provisionDigitalInputPin(RaspiBcmPin.GPIO_27, PinPullResistance.PULL_UP);
-        up = gpio.provisionDigitalInputPin(RaspiBcmPin.GPIO_22, PinPullResistance.PULL_UP);
-        down = gpio.provisionDigitalInputPin(RaspiBcmPin.GPIO_24, PinPullResistance.PULL_UP);
-        left = gpio.provisionDigitalInputPin(RaspiBcmPin.GPIO_21, PinPullResistance.PULL_UP);
-        right = gpio.provisionDigitalInputPin(RaspiBcmPin.GPIO_25, PinPullResistance.PULL_UP);
+            runCommand("sudo pigpiod", false);
 
-        runCommand("sudo pigpiod", false);
-        //BUTTON1
-        PinListenerImpl b1Listener = new PinListenerImpl("button1", buttonVerbose, button1);
-        b1Listener.setReleasedFunction(e -> masterController.cameraController.triggerVideo());
+            PinListenerImpl b1Listener = new PinListenerImpl("button1", buttonVerbose, button1);
+            b1Listener.setReleasedFunction(e -> masterController.cameraController.triggerVideo());
 
-        //BUTTON2
-        PinListenerImpl b2Listener = new PinListenerImpl("button2", buttonVerbose, button2);
-        b2Listener.setReleasedFunction(e -> masterController.cameraController.triggerTimelapse());
+            PinListenerImpl b2Listener = new PinListenerImpl("button2", buttonVerbose, button2);
+            b2Listener.setReleasedFunction(e -> masterController.cameraController.triggerTimelapse());
 
-        //BUTTON3
-        PinListenerImpl b3Listener = new PinListenerImpl("button3", buttonVerbose, button3);
-        b3Listener.setReleasedFunction(e -> masterController.cameraController.triggerTakeStill());
+            PinListenerImpl b3Listener = new PinListenerImpl("button3", buttonVerbose, button3);
+            b3Listener.setReleasedFunction(e -> masterController.cameraController.triggerTakeStill());
 
-        //UP
-        PinListenerImpl upListener = new PinListenerImpl("up", buttonVerbose, up);
-        upListener.setReleasedFunction(e -> updateBacklightCliAction(backlightChange));
+            PinListenerImpl upListener = new PinListenerImpl("up", buttonVerbose, up);
+            upListener.setReleasedFunction(e -> updateBacklightCliAction(backlightChange));
 
-        // DOWN
-        PinListenerImpl downListener = new PinListenerImpl("down", buttonVerbose, down);
-        downListener.setReleasedFunction(e -> updateBacklightCliAction(-backlightChange));
+            PinListenerImpl downListener = new PinListenerImpl("down", buttonVerbose, down);
+            downListener.setReleasedFunction(e -> updateBacklightCliAction(-backlightChange));
 
-        //LEFT
-        PinListenerImpl leftListener = new PinListenerImpl("left", buttonVerbose, left);
-        leftListener.setReleasedFunction(e -> masterController.cameraMenu.menuMoveAction(-1));
+            PinListenerImpl leftListener = new PinListenerImpl("left", buttonVerbose, left);
+            leftListener.setReleasedFunction(e -> masterController.cameraMenu.menuMoveAction(-1));
+            // Long press on left to exit super menu
+            leftListener.setTriggerFunction(e -> masterController.cameraMenu.exitSuperMenu());
+            leftListener.setTimeToTrigger(2000); // 2 seconds for long press
 
-        // RIGHT
-        PinListenerImpl rightListener = new PinListenerImpl("right", buttonVerbose, right);
-        rightListener.setReleasedFunction(e -> masterController.cameraMenu.menuMoveAction(1));
+            // RIGHT - Menu navigation right
+            PinListenerImpl rightListener = new PinListenerImpl("right", buttonVerbose, right);
+            rightListener.setReleasedFunction(e -> masterController.cameraMenu.menuMoveAction(1));
 
-        // Click
-        PinListenerImpl clickListener = new PinListenerImpl("click", buttonVerbose, click);
-        clickListener.setReleasedFunction(e -> masterController.cameraMenu.menuTriggerCurrentAction());
+            // CLICK - Menu action trigger
+            PinListenerImpl clickListener = new PinListenerImpl("click", buttonVerbose, click);
+            clickListener.setReleasedFunction(e -> masterController.cameraMenu.menuTriggerCurrentAction());
+            // Long press on click to exit super menu (alternative to left button)
+            clickListener.setTriggerFunction(e -> masterController.cameraMenu.exitSuperMenu());
+            clickListener.setTimeToTrigger(2000); // 2 seconds for long press
 
-        updateBacklightCliAction(backlightChange);
-    }
+            updateBacklightCliAction(backlightChange);
+        }
     }
 
     public Void updateBacklightCliAction(int change) {
@@ -80,5 +79,4 @@ public class DisplayController {
         ProcessUtil.setBacklight(newBacklight);
         return null;
     }
-
 }
